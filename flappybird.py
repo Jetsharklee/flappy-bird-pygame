@@ -30,6 +30,9 @@ class Bird(pygame.sprite.Sprite):
     y: The bird's Y coordinate.
     msec_to_climb: The number of milliseconds left to climb, where a
         complete climb lasts Bird.CLIMB_DURATION milliseconds.
+    speed_modifier: Current speed modifier due to circle effects.
+    gravity_modifier: Current gravity modifier due to circle effects.
+    effect_end_time: Time when current effects expire.
 
     Constants:
     WIDTH: The width, in pixels, of the bird's image.
@@ -44,7 +47,7 @@ class Bird(pygame.sprite.Sprite):
     """
 
     WIDTH = HEIGHT = 32
-    SINK_SPEED = 0.18
+    SINK_SPEED = 0.12  # Reduced from 0.18 for slower fall
     CLIMB_SPEED = 0.3
     CLIMB_DURATION = 333.3
 
@@ -69,6 +72,9 @@ class Bird(pygame.sprite.Sprite):
         self._img_wingup, self._img_wingdown = images
         self._mask_wingup = pygame.mask.from_surface(self._img_wingup)
         self._mask_wingdown = pygame.mask.from_surface(self._img_wingdown)
+        self.speed_modifier = 1.0  # Normal speed
+        self.gravity_modifier = 1.0  # Normal gravity
+        self.effect_end_time = 0  # No active effects
 
     def update(self, delta_frames=1):
         """Update the bird's position.
@@ -85,13 +91,21 @@ class Bird(pygame.sprite.Sprite):
         delta_frames: The number of frames elapsed since this method was
             last called.
         """
+        # Check if effects have expired
+        current_time = pygame.time.get_ticks()
+        if current_time > self.effect_end_time:
+            self.speed_modifier = 1.0
+            self.gravity_modifier = 1.0
+        
         if self.msec_to_climb > 0:
             frac_climb_done = 1 - self.msec_to_climb/Bird.CLIMB_DURATION
-            self.y -= (Bird.CLIMB_SPEED * frames_to_msec(delta_frames) *
+            climb_speed = Bird.CLIMB_SPEED * self.speed_modifier
+            self.y -= (climb_speed * frames_to_msec(delta_frames) *
                        (1 - math.cos(frac_climb_done * math.pi)))
             self.msec_to_climb -= frames_to_msec(delta_frames)
         else:
-            self.y += Bird.SINK_SPEED * frames_to_msec(delta_frames)
+            sink_speed = Bird.SINK_SPEED * self.gravity_modifier
+            self.y += sink_speed * frames_to_msec(delta_frames)
 
     @property
     def image(self):
@@ -122,6 +136,121 @@ class Bird(pygame.sprite.Sprite):
     def rect(self):
         """Get the bird's position, width, and height, as a pygame.Rect."""
         return Rect(self.x, self.y, Bird.WIDTH, Bird.HEIGHT)
+
+
+class Circle(pygame.sprite.Sprite):
+    """Represents a dynamic circular obstacle.
+
+    Circles float up and down the screen and have different effects
+    when collided with the bird based on their color.
+
+    Attributes:
+    x: The Circle's X position.
+    y: The Circle's Y position.
+    color: The color of the circle ('red', 'orange', or 'yellow').
+    speed: The vertical speed of the circle in pixels per millisecond.
+    direction: The direction of movement (1 for down, -1 for up).
+    start_time: The time when the circle was created for animation purposes.
+    
+    Constants:
+    WIDTH: The width of the circle, same as pipe width.
+    RED_SPEED: Speed for red circle (2 seconds to traverse screen height).
+    ORANGE_SPEED: Speed for orange circle (1.5 seconds to traverse screen height).
+    YELLOW_SPEED: Speed for yellow circle (1.75 seconds to traverse screen height).
+    RED_SIZE: Size of red circle (1/6 of screen height).
+    ORANGE_SIZE: Size of orange circle (1/6 of screen height).
+    YELLOW_SIZE: Size of yellow circle (1/4 of screen height).
+    """
+    
+    WIDTH = 80  # Same as pipe width
+    RED_SPEED = WIN_HEIGHT / 2000.0  # 2 seconds to traverse screen
+    ORANGE_SPEED = WIN_HEIGHT / 1500.0  # 1.5 seconds to traverse screen
+    YELLOW_SPEED = WIN_HEIGHT / 1750.0  # 1.75 seconds to traverse screen
+    RED_SIZE = WIN_HEIGHT // 6
+    ORANGE_SIZE = WIN_HEIGHT // 6
+    YELLOW_SIZE = WIN_HEIGHT // 4
+    
+    def __init__(self, x, color):
+        """Initialize a new Circle instance.
+        
+        Arguments:
+        x: The circle's initial X position.
+        color: The color of the circle ('red', 'orange', or 'yellow').
+        """
+        super(Circle, self).__init__()
+        self.x = x
+        self.color = color
+        self.start_time = pygame.time.get_ticks()
+        self.direction = 1  # Start moving down
+        
+        # Set properties based on color
+        if color == 'red':
+            self.speed = self.RED_SPEED
+            self.size = self.RED_SIZE
+            self.base_y = WIN_HEIGHT // 2 - self.size // 2
+        elif color == 'orange':
+            self.speed = self.ORANGE_SPEED
+            self.size = self.ORANGE_SIZE
+            self.base_y = WIN_HEIGHT // 3 - self.size // 2
+        else:  # yellow
+            self.speed = self.YELLOW_SPEED
+            self.size = self.YELLOW_SIZE
+            self.base_y = WIN_HEIGHT * 2 // 3 - self.size // 2
+        
+        self.y = self.base_y
+        
+        # Create circle image
+        self.image = pygame.Surface((self.size, self.size), SRCALPHA)
+        self.image.convert()
+        
+        # Set color
+        if color == 'red':
+            circle_color = (255, 0, 0)
+        elif color == 'orange':
+            circle_color = (255, 165, 0)
+        else:  # yellow
+            circle_color = (255, 255, 0)
+        
+        pygame.draw.circle(self.image, circle_color, (self.size//2, self.size//2), self.size//2)
+        self.mask = pygame.mask.from_surface(self.image)
+    
+    def update(self, delta_frames=1):
+        """Update the Circle's position.
+        
+        Arguments:
+        delta_frames: The number of frames elapsed since this method was
+            last called.
+        """
+        # Move horizontally (leftward) - faster than pipes to be more visible
+        self.x -= ANIMATION_SPEED * 2 * frames_to_msec(delta_frames)  # Double speed
+        
+        # Move up and down in a sine wave pattern
+        current_time = pygame.time.get_ticks()
+        time_elapsed = current_time - self.start_time
+        
+        # Create floating motion using sine wave
+        amplitude = self.size // 3  # Reduced amplitude for better gameplay
+        frequency = 0.003  # Controls the speed of floating
+        self.y = self.base_y + amplitude * math.sin(time_elapsed * frequency)
+    
+    @property
+    def rect(self):
+        """Get the Circle's position, width, and height, as a pygame.Rect."""
+        return Rect(self.x, self.y, self.size, self.size)
+    
+    def collides_with(self, bird):
+        """Get whether the bird collides with this Circle.
+        
+        Arguments:
+        bird: The Bird which should be tested for collision with this
+            Circle.
+        """
+        return pygame.sprite.collide_mask(self, bird)
+    
+    @property
+    def visible(self):
+        """Get whether this Circle is on screen, visible to the player."""
+        return -self.size < self.x < WIN_WIDTH
 
 
 class PipePair(pygame.sprite.Sprite):
@@ -287,6 +416,18 @@ def load_images():
             'bird-wingdown': load_image('bird_wing_down.png')}
 
 
+def get_random_circle_type():
+    """Return a random circle type based on the 3:2:1 ratio (red:orange:yellow)."""
+    import random
+    rand = random.randint(1, 6)  # Total ratio parts: 3 + 2 + 1 = 6
+    if rand <= 3:  # 3/6 = 50% chance for red
+        return 'red'
+    elif rand <= 5:  # 2/6 = 33.3% chance for orange
+        return 'orange'
+    else:  # 1/6 = 16.7% chance for yellow
+        return 'yellow'
+
+
 def frames_to_msec(frames, fps=FPS):
     """Convert frames to milliseconds at the specified framerate.
 
@@ -324,15 +465,21 @@ def main():
     images = load_images()
 
     # the bird stays in the same x position, so bird.x is a constant
-    # center bird on screen
-    bird = Bird(50, int(WIN_HEIGHT/2 - Bird.HEIGHT/2), 2,
+    # Start higher up to give more time before hitting ground
+    bird = Bird(50, int(WIN_HEIGHT/5), 2,
                 (images['bird-wingup'], images['bird-wingdown']))
 
     pipes = deque()
+    circles = deque()
 
     frame_clock = 0  # this counter is only incremented if the game isn't paused
     score = 0
     done = paused = False
+    
+    # Circle generation timing
+    last_circle_time = 0
+    circle_interval = 1500  # Generate a circle every 1.5 seconds (reduced from 2s)
+    
     while not done:
         clock.tick(FPS)
 
@@ -341,6 +488,14 @@ def main():
         if not (paused or frame_clock % msec_to_frames(PipePair.ADD_INTERVAL)):
             pp = PipePair(images['pipe-end'], images['pipe-body'])
             pipes.append(pp)
+
+        # Generate circles - remove frame_clock condition to allow earlier generation
+        current_time = pygame.time.get_ticks()
+        if not paused and current_time - last_circle_time > circle_interval:
+            circle_type = get_random_circle_type()
+            circle = Circle(WIN_WIDTH + 100, circle_type)  # Start further right
+            circles.append(circle)
+            last_circle_time = current_time
 
         for e in pygame.event.get():
             if e.type == QUIT or (e.type == KEYUP and e.key == K_ESCAPE):
@@ -357,7 +512,29 @@ def main():
 
         # check for collisions
         pipe_collision = any(p.collides_with(bird) for p in pipes)
-        if pipe_collision or 0 >= bird.y or bird.y >= WIN_HEIGHT - Bird.HEIGHT:
+        
+        # Check circle collisions
+        circle_collision = False
+        for circle in list(circles):  # Use list to avoid modification during iteration
+            if circle.collides_with(bird):
+                circle_collision = True
+                if circle.color == 'red':
+                    # Red circle: -20% speed for 5 seconds
+                    bird.speed_modifier = 0.8
+                    bird.effect_end_time = current_time + 5000
+                elif circle.color == 'orange':
+                    # Orange circle: increased gravity for 10 seconds
+                    bird.gravity_modifier = 1.5
+                    bird.effect_end_time = current_time + 10000
+                else:  # yellow
+                    # Yellow circle: game over
+                    done = True
+                circles.remove(circle)
+                break
+        
+        boundary_collision = (0 >= bird.y or bird.y >= WIN_HEIGHT - Bird.HEIGHT)
+        
+        if pipe_collision or boundary_collision or circle_collision:
             done = True
 
         for x in (0, WIN_WIDTH / 2):
@@ -365,10 +542,17 @@ def main():
 
         while pipes and not pipes[0].visible:
             pipes.popleft()
+            
+        while circles and not circles[0].visible:
+            circles.popleft()
 
         for p in pipes:
             p.update()
             display_surface.blit(p.image, p.rect)
+            
+        for c in circles:
+            c.update()
+            display_surface.blit(c.image, c.rect)
 
         bird.update()
         display_surface.blit(bird.image, bird.rect)
